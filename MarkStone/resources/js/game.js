@@ -288,6 +288,20 @@ function segRect(x1,z1,x2,z2,minX,minZ,maxX,maxZ){
    else{if(r<t0)return false;if(r<t1)t1=r;}}}
  return t0<t1&&t0>0.001&&t0<0.999;}
 function lineOfSight(a,b,minH=1.2){return !segHitsCollider(a.x,a.z,b.x,b.z,0,minH);}
+// Nearest distance where a 3D ray enters a solid collider (wall/cover), or
+// Infinity. Height matters: a shot over a low crate passes, a shot into a
+// wall or tall cover stops there (INSTINCT: cover blocks the hit).
+function rayWallDist(o,dir,maxT=90){let best=Infinity;
+ for(const c of colliders){if(c.h<0.35)continue;
+  let t0=0,t1=maxT;
+  const axes=[[o.x,dir.x,c.minX,c.maxX],[o.y,dir.y,0,c.h],[o.z,dir.z,c.minZ,c.maxZ]];
+  let hit=true;
+  for(const [oo,dd,lo,hi] of axes){
+   if(Math.abs(dd)<1e-9){if(oo<lo||oo>hi){hit=false;break;}}
+   else{let ta=(lo-oo)/dd,tb=(hi-oo)/dd;if(ta>tb){const tmp=ta;ta=tb;tb=tmp;}
+    if(ta>t0)t0=ta;if(tb<t1)t1=tb;if(t0>t1){hit=false;break;}}}
+  if(hit&&t0>0.05&&t0<best)best=t0;}
+ return best;}
 
 // ---------- world building helpers ----------
 const worldGroup=new THREE.Group();scene.add(worldGroup);
@@ -1710,7 +1724,10 @@ const WEAPONS={
  rifle:{name:'Assault Rifle',dmg:26,mag:30,rate:0.105,reload:1.7,spread:0.02,noise:34,auto:true,sfx:'shootRifle'},
  sniper:{name:'Sniper Rifle',dmg:120,mag:5,rate:1.15,reload:2.4,spread:0.0015,noise:40,auto:false,sfx:'shootSniper'},
  shotgun:{name:'Shotgun',dmg:15,mag:6,rate:0.85,reload:2.2,spread:0.055,noise:36,auto:false,sfx:'shootShotgun',pellets:7}};
-function giveWeapon(id,ammo){player.weapons[id]={ammo:ammo!==undefined?ammo:WEAPONS[id].mag*3,
+function switchWeapon(id){if(!player.weapons[id]||player.current===id)return;
+ player.current=id;player.reloadT=0;player.reloadId=null;player.clickBuf=0;
+ updateAmmoHUD();buildViewmodel();}
+function giveWeapon(id,ammo){player.reloadT=0;player.reloadId=null;player.clickBuf=0;player.weapons[id]={ammo:ammo!==undefined?ammo:WEAPONS[id].mag*3,
  mag:WEAPONS[id].mag};player.current=id;updateAmmoHUD();buildViewmodel();}
 let guards=[],pickups=[],interactables=[],markers=[],boss=null;
 let markChar=null,damianChar=null,apcObj=null,apcCollider=null,apcPos=new THREE.Vector3(10,0,-18),apcYaw=0,apcSpeed=0,apcSteer=0;
@@ -1720,7 +1737,10 @@ addEventListener('keydown',e=>{keys[e.code]=true;onKeyDown(e);});
 addEventListener('keyup',e=>{keys[e.code]=false;});
 addEventListener('mousedown',e=>{if(G.mode!=='play'||G.paused)return;
  if(e.button===0){if(player.inVehicle)return;
-  if(player.current&&player.meleeT<=0.25)mouseDown=true;else tryMelee();}
+  if(player.current&&player.meleeT<=0.25){mouseDown=true;
+   // buffer the click so a fast follow-up shot is never eaten by fireT/reload
+   player.clickBuf=0.45;}
+  else tryMelee();}
  if(e.button===2&&player.current)aiming=true;});
 addEventListener('mouseup',e=>{if(e.button===0)mouseDown=false;if(e.button===2)aiming=false;});
 addEventListener('contextmenu',e=>e.preventDefault());
@@ -1741,11 +1761,12 @@ function onKeyDown(e){audioInit();
  if(G.mode==='cutscene'&&(e.code==='Enter'||e.code==='Space')){endCutscene();return;}
  if(e.code==='Escape'&&G.mode==='play')showPause(!G.paused);
  if(G.mode!=='play'||G.paused)return;
+ if(e.repeat)return; // holding a key must not spam reload/switch/melee
  if(e.code==='KeyR')startReload();
- if(e.code==='Digit1'&&player.weapons.pistol){player.current='pistol';player.reloadT=0;updateAmmoHUD();buildViewmodel();}
- if(e.code==='Digit2'&&player.weapons.rifle){player.current='rifle';player.reloadT=0;updateAmmoHUD();buildViewmodel();}
- if(e.code==='Digit3'&&player.weapons.sniper){player.current='sniper';player.reloadT=0;updateAmmoHUD();buildViewmodel();}
- if(e.code==='Digit4'&&player.weapons.shotgun){player.current='shotgun';player.reloadT=0;updateAmmoHUD();buildViewmodel();}
+ if(e.code==='Digit1'&&player.weapons.pistol)switchWeapon('pistol');
+ if(e.code==='Digit2'&&player.weapons.rifle)switchWeapon('rifle');
+ if(e.code==='Digit3'&&player.weapons.sniper)switchWeapon('sniper');
+ if(e.code==='Digit4'&&player.weapons.shotgun)switchWeapon('shotgun');
  if(e.code==='KeyF')tryMelee();
  if(e.code==='KeyE')tryInteract();
  if(e.code==='Space'&&player.onGround&&!player.inVehicle){player.vy=4.6;player.onGround=false;}
@@ -1764,8 +1785,9 @@ function proceduralGun(kind){const g=new THREE.Group();const m=MAT.darkMetal;
  return g;}
 function gripHands(kind){ // gloved hands + sleeves so the weapon is visibly held
  const g=new THREE.Group();
- const glove=new THREE.MeshStandardMaterial({color:0x4a4038,roughness:.85});
- const sleeve=new THREE.MeshStandardMaterial({color:0x46586a,roughness:.95});
+ const glove=new THREE.MeshStandardMaterial({color:0x2e2a26,roughness:.8});
+ const sleeve=new THREE.MeshStandardMaterial({color:0x2f4356,roughness:.95});
+ const cuffM=new THREE.MeshStandardMaterial({color:0x1d2a38,roughness:.9});
  const hand=(x,y,z,rx,rz,s=1)=>{const h=new THREE.Group();
   const palm=new THREE.Mesh(new THREE.SphereGeometry(0.042*s,10,8),glove);
   palm.scale.set(0.9,1.15,1.25);h.add(palm);
@@ -1775,6 +1797,11 @@ function gripHands(kind){ // gloved hands + sleeves so the weapon is visibly hel
   th.position.set(0.045*s,-0.01*s,-0.02*s);th.rotation.z=-0.8;th.rotation.x=0.5;h.add(th);
   const arm=new THREE.Mesh(new THREE.CylinderGeometry(0.045*s,0.058*s,0.34*s,9),sleeve);
   arm.position.set(0.03*s,-0.16*s,0.13*s);arm.rotation.x=1.05;arm.rotation.z=0.25;h.add(arm);
+  const cuff=new THREE.Mesh(new THREE.CylinderGeometry(0.052*s,0.055*s,0.07*s,9),cuffM);
+  cuff.position.set(0.018*s,-0.085*s,0.055*s);cuff.rotation.x=1.05;cuff.rotation.z=0.25;h.add(cuff);
+  const watch=new THREE.Mesh(new THREE.BoxGeometry(0.045*s,0.02*s,0.05*s),
+   new THREE.MeshStandardMaterial({color:0x10151c,roughness:.35,metalness:.4}));
+  watch.position.set(0.03*s,-0.045*s,0.045*s);watch.rotation.x=0.6;h.add(watch);
   h.position.set(x,y,z);h.rotation.set(rx,0,rz);g.add(h);return h;};
  if(kind==='pistol'){hand(0.005,-0.105,0.1,0.35,-0.12,1.0);hand(-0.035,-0.12,0.085,0.5,0.5,0.92);}
  else if(kind==='fist'){hand(0.02,-0.06,-0.12,0.9,-0.2,1.05);}
@@ -1835,7 +1862,7 @@ function updateAmmoHUD(){const w=player.weapons[player.current];
  if(!player.current||!w){box.classList.add('hidden');}
  else{box.classList.remove('hidden');
   $('ammo-num').textContent=w.mag+' / '+w.ammo;
-  $('weapon-name').textContent=WEAPONS[player.current].name;}
+  $('weapon-name').textContent=WEAPONS[player.current].name+(player.reloadT>0?' — Reloading…':'');}
  const slots=$('weapon-slots');
  if(slots){const ids=['pistol','rifle','sniper','shotgun'];
   slots.innerHTML=ids.map((id,i)=>'<span class="slot'+(player.current===id?' active':'')
@@ -1844,7 +1871,7 @@ function updateAmmoHUD(){const w=player.weapons[player.current];
    +'</span>').join('');}}
 function shoot(){const id=player.current;if(!id)return;const W=WEAPONS[id],w=player.weapons[id];
  if(player.fireT>0||player.reloadT>0)return;
- if(w.mag<=0){SFX.dry();player.fireT=0.3;startReload();return;}
+ if(w.mag<=0){SFX.dry();player.fireT=0.25;player.clickBuf=0;startReload();return;}
  w.mag--;player.fireT=W.rate;G.shots++;SFX[W.sfx]();updateAmmoHUD();
  setTimeout(()=>{if(SFX.dry)SFX.dry();},110);
  if(muzzleFlash)muzzleFlash.intensity=14;
@@ -1862,13 +1889,15 @@ function shootPellet(W){
  dir.normalize();
  // guard hit test (capsule approx)
  let best=null,bestD=1e9;
+ const wallT=rayWallDist(camera.position,dir,90);
  for(const gd of guards){if(gd.hp<=0)continue;
   const to=new THREE.Vector3(gd.pos.x,1.25,gd.pos.z).sub(camera.position);
   const t=to.dot(dir);if(t<0||t>90)continue;
   const closest=camera.position.clone().add(dir.clone().multiplyScalar(t));
   const d=Math.hypot(closest.x-gd.pos.x,closest.z-gd.pos.z);
-  const headshot=closest.y>1.52;
-  if(d<0.42&&closest.y>0&&closest.y<1.95&&t<bestD&&lineOfSight(player.pos,gd.pos)){
+  const headshot=closest.y>1.5&&closest.y<1.98&&d<0.3;
+  const bodyHit=d<0.42&&closest.y>0.05&&closest.y<1.98;
+  if((headshot||bodyHit)&&t<bestD&&t<wallT){
    best=gd;bestD=t;best.headshot=headshot;}}
  const muzzleW=new THREE.Vector3();if(muzzleFlash)muzzleFlash.getWorldPosition(muzzleW);
  else muzzleW.copy(camera.position);
@@ -1877,21 +1906,28 @@ function shootPellet(W){
   const hm=$('hitmarker');hm.style.opacity=1;hm.style.color=best.headshot?'#ff5544':'#ffd166';
   hm.style.transform='translate(-50%,-50%) rotate(45deg) scale('+(best.headshot?1.5:1.15)+')';
   setTimeout(()=>hm.style.opacity=0,110);}
- else{ // impact dust/sparks on wall
-  raycaster.set(camera.position,dir);raycaster.far=90;
-  const hits=raycaster.intersectObjects(worldGroup.children,true);
-  if(hits.length){spawnPuff(hits[0].point,0xcfc8b8);spawnPuff(hits[0].point,0xffb45e);
-   spawnTracer(muzzleW,hits[0].point);}}
+ else{ // impact dust/sparks where the bullet actually stops (wall/cover)
+  let impact=null;
+  if(isFinite(wallT))impact=camera.position.clone().add(dir.clone().multiplyScalar(wallT));
+  else{raycaster.set(camera.position,dir);raycaster.far=90;
+   const hits=raycaster.intersectObjects(worldGroup.children,true);
+   if(hits.length)impact=hits[0].point;}
+  if(impact){spawnPuff(impact,0xcfc8b8);spawnPuff(impact,0xffb45e);
+   spawnTracer(muzzleW,impact);}}
  const ch=$('crosshair');if(ch)ch.style.transform='translate(-50%,-50%) scale('+(1+sp*22)+')';}
+const raycaster=new THREE.Raycaster();
 const puffs=[];const puffGeo=new THREE.SphereGeometry(0.09,6,5);
 function spawnPuff(p,color){if(puffs.length>42)return;
  const m=new THREE.Mesh(puffGeo,new THREE.MeshBasicMaterial({color,transparent:true,opacity:0.75,depthWrite:false}));
  m.position.copy(p);scene.add(m);puffs.push({m,t:0});}
 function startReload(){const id=player.current;if(!id||player.reloadT>0)return;
  const W=WEAPONS[id],w=player.weapons[id];
- if(w.mag>=W.mag||w.ammo<=0)return;player.reloadT=W.reload;SFX.reload();updateAmmoHUD();}
-function finishReload(){const id=player.current;if(!id)return;const W=WEAPONS[id],w=player.weapons[id];
- const need=W.mag-w.mag,take=Math.min(need,w.ammo);w.mag+=take;w.ammo-=take;updateAmmoHUD();}
+ if(!w||w.mag>=W.mag||w.ammo<=0)return;
+ player.reloadT=W.reload;player.reloadId=id;SFX.reload();updateAmmoHUD();}
+function finishReload(){const id=player.reloadId||player.current;player.reloadId=null;
+ if(!id||!player.weapons[id])return;const W=WEAPONS[id],w=player.weapons[id];
+ const need=W.mag-w.mag,take=Math.min(need,w.ammo);w.mag+=take;w.ammo-=take;
+ if(player.current===id)updateAmmoHUD();}
 function tryMelee(){if(player.meleeT>0||player.inVehicle)return;player.meleeT=0.55;
  mouseDown=false;player.fireT=Math.max(player.fireT,0.55); // a punch never fires the weapon
  let best=null,bd=2.3;
@@ -1963,7 +1999,31 @@ function dressGuard(ch,idx,elite){
   new THREE.MeshStandardMaterial({color:elite?0x1c2028:0x2c362c,roughness:.6,metalness:.15}));
  helmet.position.set(0,1.66,0);helmet.castShadow=true;gear.add(helmet);
  const brim=new THREE.Mesh(new THREE.CylinderGeometry(0.185,0.185,0.025,18),helmet.material);
- brim.position.set(0,1.66,0);gear.add(brim);}
+ brim.position.set(0,1.66,0);gear.add(brim);
+ const dark=new THREE.MeshStandardMaterial({color:0x171c22,roughness:.55,metalness:.2});
+ const visor=new THREE.Mesh(new THREE.BoxGeometry(0.24,0.07,0.03),
+  new THREE.MeshStandardMaterial({color:0x0b0f14,roughness:.25,metalness:.5}));
+ visor.position.set(0,1.6,-0.16);gear.add(visor); // shades/visor, model faces -Z
+ const mask=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.12,0.03),dark);
+ mask.position.set(0,1.47,-0.155);gear.add(mask);
+ const radio=new THREE.Mesh(new THREE.BoxGeometry(0.09,0.16,0.05),dark);
+ radio.position.set(-0.3,1.42,-0.12);gear.add(radio);
+ const antenna=new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,0.34,5),dark);
+ antenna.position.set(-0.32,1.66,-0.12);antenna.rotation.z=0.12;gear.add(antenna);
+ const belt=new THREE.Mesh(new THREE.BoxGeometry(0.44,0.09,0.32),dark);
+ belt.position.set(0,1.02,0.01);gear.add(belt);
+ for(const sx of[-1,1]){
+  const pad=new THREE.Mesh(new THREE.SphereGeometry(0.11,10,8),vestMat);
+  pad.scale.set(1,0.75,1);pad.position.set(sx*0.3,1.52,0);pad.castShadow=true;gear.add(pad);
+  const knee=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.2,0.06),dark);
+  knee.position.set(sx*0.13,0.52,-0.14);gear.add(knee);
+  const boot=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.12,0.3),dark);
+  boot.position.set(sx*0.13,0.06,-0.04);gear.add(boot);}
+ const band=new THREE.Mesh(new THREE.CylinderGeometry(0.085,0.085,0.09,10),
+  new THREE.MeshStandardMaterial({color:elite?0xb03030:0xc8a028,roughness:.8}));
+ band.position.set(0.33,1.38,0);band.rotation.z=0.25;gear.add(band);
+ const strap=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.5,0.02),dark);
+ strap.position.set(0.1,1.34,-0.19);strap.rotation.z=0.5;gear.add(strap);}
 function attachGuardWeapon(ch,gd){loadModel('rifle').then(g=>{if(!g)return;
  const w=cloneSkinned(g.scene);w.updateMatrixWorld(true);const b=bboxOf(w);
  const sx=b.max.x-b.min.x,sy=b.max.y-b.min.y,sz=b.max.z-b.min.z;
@@ -2074,7 +2134,8 @@ function guardSeesPlayer(gd){const d=dist2D(gd.pos,player.pos);
  if(d>range)return false;
  const ang=Math.atan2(player.pos.x-gd.pos.x,player.pos.z-gd.pos.z);
  if(d>2.2&&Math.abs(angleDiff(ang,gd.yaw))>1.15)return false;
- return lineOfSight(gd.pos,player.pos);}
+ const coverH=player.stance==='prone'?0.55:player.stance==='crouch'?1.0:1.2;
+ return lineOfSight(gd.pos,player.pos,coverH);}
 function moveGuard(gd,tx,tz,speed,dt){const dx=tx-gd.pos.x,dz=tz-gd.pos.z;
  const d=Math.hypot(dx,dz);if(d<0.35)return true;
  const want=Math.atan2(dx,dz);gd.yaw+=clamp(angleDiff(want,gd.yaw),-dt*4.6,dt*4.6);
@@ -2087,12 +2148,20 @@ function moveGuard(gd,tx,tz,speed,dt){const dx=tx-gd.pos.x,dz=tz-gd.pos.z;
  if(gd.moveSpeed<speed*0.25&&d>1.2){gd.stuckT=(gd.stuckT||0)+dt;
   if(gd.stuckT>0.7){gd.stuckT=0;gd.yaw+=(gd.side||1)*1.1;gd.side=-(gd.side||1);}}
  else gd.stuckT=0;
- // separation from other guards + player
- for(const o of guards){if(o===gd||o.hp<=0)continue;
-  const dd=dist2D(gd.pos,o.pos);if(dd<0.85&&dd>0.001){
-   gd.pos.x+=(gd.pos.x-o.pos.x)/dd*(0.85-dd)*0.6;
-   gd.pos.z+=(gd.pos.z-o.pos.z)/dd*(0.85-dd)*0.6;}}
- collideCircle(gd.pos,0.42);
+ // separation from other guards + player, then re-collide so a push can
+ // never shove a guard inside a wall/cover (no penetration, no stuck)
+ for(let pass=0;pass<2;pass++){
+  for(const o of guards){if(o===gd||o.hp<=0)continue;
+   const dd=dist2D(gd.pos,o.pos);if(dd<0.85&&dd>0.001){
+    gd.pos.x+=(gd.pos.x-o.pos.x)/dd*(0.85-dd)*0.5;
+    gd.pos.z+=(gd.pos.z-o.pos.z)/dd*(0.85-dd)*0.5;}}
+  const pd=dist2D(gd.pos,player.pos);
+  if(pd<0.85&&pd>0.001&&!player.inVehicle){
+   gd.pos.x+=(gd.pos.x-player.pos.x)/pd*(0.85-pd)*0.5;
+   gd.pos.z+=(gd.pos.z-player.pos.z)/pd*(0.85-pd)*0.5;}
+  gd.pos.x=clamp(gd.pos.x,-BOUND.x+0.6,BOUND.x-0.6);
+  gd.pos.z=clamp(gd.pos.z,BOUND.zMin+0.6,BOUND.zMax-0.6);
+  collideCircle(gd.pos,0.42);}
  return d<0.7;}
 function updateGuard(gd,dt){const ch=gd.char;gd.moveSpeed=0;
  if(gd.weaponObj)gd.weaponObj.position.z=lerp(gd.weaponObj.position.z,gd.weaponBaseZ||-0.3,Math.min(1,dt*9));
@@ -2220,7 +2289,12 @@ function beginPlay(){G.mode='play';G.startedAt=performance.now();
   toast('You are inside the cell — find a metal wire in the bed on your left (E)',5200);}
  setObjectiveUI();lockPointer();}
 function setObjectiveUI(){const o=currentObj();if(!o)return;objState.killBase=G.kills;G.defendT=0;
- $('obj-text').textContent=o.text;
+ const hint={interact:' — go to the yellow marker, then press E',
+  collect:' — hold E on each green-marked item',destroy:' — hold E on each marked crate',
+  reach:' — go to the yellow marker',vehicle:' — press E at the APC, then drive out the gate',
+  cell:hasWire?' — go to the cell door marker and hold E':' — go to the yellow marker at the bed and hold E',
+  eliminate:' — follow the markers'}[o.type]||'';
+ $('obj-text').textContent=o.text+hint;
  const oh=$('obj-head');if(oh)oh.textContent='Mission '+(G.mission+1)+' — '+MISSIONS[G.mission]
   +'  ·  Objective '+(G.objIdx+1)+' / '+currentDef().obj.length;
  clearMarkers();
@@ -2628,16 +2702,19 @@ function updateCutscene(dt){const cs=G.cutscene;if(!cs)return;
  camera.lookAt(fp.x,1.42,fp.z);}
 // ---------- interaction ----------
 let interactHold=0,activeInteract=null;
-function nearestInteract(){let best=null,bd=2.9;
+function nearestInteract(){let best=null,bd=3.6;
  const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
  for(const it of interactables){if(it.done)continue;
   if(it.objIdx!==undefined&&it.objIdx>=0&&it.objIdx!==G.objIdx&&!it.cellStep)continue;
   if(it.cellStep==='lock'&&(!hasWire||cellOpen))continue;
   if(it.cellStep==='wire'&&hasWire)continue;
   const d=dist2D(player.pos,it.pos);if(d>=bd)continue;
-  if(d>0.9&&((it.pos.x-player.pos.x)*fx+(it.pos.z-player.pos.z)*fz)/d<0.15)continue;
-  if(d>2.2&&!lineOfSight(player.pos,it.pos,1.9))continue;
-  bd=d;best=it;}
+  const isCurrent=it.objIdx===G.objIdx||it.cellStep;
+  if(!isCurrent){ // optional intel still needs facing/LOS; objectives always prompt
+   if(d>0.9&&((it.pos.x-player.pos.x)*fx+(it.pos.z-player.pos.z)*fz)/d<0.15)continue;
+   if(d>2.2&&!lineOfSight(player.pos,it.pos,1.9))continue;}
+  const score=d-(isCurrent?10:0); // objective item beats intel on the same desk
+  if(score<bd){bd=score;best=it;}}
  if(player.inVehicle)return {apcExit:true,label:'Press E — Exit the APC',pos:player.pos};
  if(best)return best;
  if(apcObj&&dist2D(player.pos,apcPos)<3.4)
@@ -2787,10 +2864,13 @@ function updatePlayer(dt){if(player.dead)return;
   if(viewmodel.userData.flash)viewmodel.userData.flash.material.opacity=
    Math.max(0,viewmodel.userData.flash.material.opacity-dt*22);}
  // firing
- player.fireT-=dt;player.meleeT-=dt;
- if(player.reloadT>0){player.reloadT-=dt;if(player.reloadT<=0)finishReload();}
- if(mouseDown&&player.current&&player.meleeT<=0.25){const W=WEAPONS[player.current];
-  if(W.auto||player.fireT<=0)shoot();if(!W.auto)mouseDown=false;}
+ player.fireT-=(window.__timerDt||dt);player.meleeT-=(window.__timerDt||dt);
+ if(player.reloadT>0){player.reloadT-=(window.__timerDt||dt);if(player.reloadT<=0)finishReload();}
+ if(player.clickBuf>0)player.clickBuf-=dt;
+ if(player.current&&player.meleeT<=0.25&&(mouseDown||player.clickBuf>0)){
+  const W=WEAPONS[player.current];
+  if(W.auto){if(mouseDown)shoot();}
+  else if(player.fireT<=0&&player.reloadT<=0){shoot();player.clickBuf=0;mouseDown=false;}}
  if(muzzleFlash)muzzleFlash.intensity=Math.max(0,muzzleFlash.intensity-dt*160);
  // health regen slow after 6s no damage (forgiving)
  if(player.hp>0&&player.hp<100){player.regenT=(player.regenT||0)+dt;
@@ -2803,9 +2883,9 @@ function updatePlayer(dt){if(player.dead)return;
   if(prompt.textContent!==near.label)prompt.textContent=near.label;
   prompt.classList.remove('hidden');}else prompt.classList.add('hidden');
  if(activeInteract){if(!keys.KeyE||near!==activeInteract){activeInteract=null;interactHold=0;}
-  else{interactHold+=dt;
+  else{interactHold+=(window.__timerDt||dt);
    prompt.textContent=(activeInteract.action||'Working')+' — keep holding E... '+
-    Math.round(interactHold/(activeInteract.hold||1)*100)+'%';
+    Math.min(100,Math.round(interactHold/(activeInteract.hold||1)*100))+'%';
    if(interactHold>=(activeInteract.hold||1)){const it=activeInteract;
     activeInteract=null;interactHold=0;completeInteract(it);}}}
  // pickups
@@ -2872,7 +2952,7 @@ function updateObjectives(dt){const o=currentObj();if(!o||G.mode!=='play')return
  if(G._hudT<=0){G._hudT=0.25;
   const distTxt=at?'Distance: '+Math.round(dist2D(player.pos,{x:at[0],z:at[1]}))+' m':'';
   if($('obj-dist').textContent!==distTxt)$('obj-dist').textContent=distTxt;}
- if(o.type==='reach'&&at&&dist2D(player.pos,{x:at[0],z:at[1]})<3.2)completeObjective();
+ if(o.type==='reach'&&at&&dist2D(player.pos,{x:at[0],z:at[1]})<3.8)completeObjective();
  if(o.type==='defend'){if(G.defendT===0)G.defendT=o.sec||30;
   G.defendT-=dt;const dtTxt=o.text+' ('+Math.ceil(G.defendT)+'s)';
   if($('obj-text').textContent!==dtTxt)$('obj-text').textContent=dtTxt;
@@ -2967,6 +3047,7 @@ function wireUI(){
 const clock=new THREE.Clock();let fpsAcc=0,fpsN=0,fpsT=0;
 function tick(){requestAnimationFrame(tick);
  const rawDt=clock.getDelta();const dt=Math.min(rawDt,0.04)*(window.__timeScale||1);
+ window.__timerDt=Math.min(rawDt,0.1)*(window.__timeScale||1); // real-time timers: lag must not stretch reload/holds
  if(!G.paused){
   if(G.mode==='play'){updatePlayer(dt);updateObjectives(dt);
    for(const gd of guards)updateGuard(gd,dt);}
@@ -3102,8 +3183,18 @@ window.__game={ready:false,
  objectives:()=>currentDef().obj.map(o=>({type:o.type,n:o.n||0,at:atCoord(o),text:o.text})),
  itemsAll:()=>interactables.map(i=>({label:i.label,x:i.pos.x,z:i.pos.z,objIdx:i.objIdx,done:!!i.done,cell:i.cellStep||null})),
  playerYaw:()=>player.yaw,
- melee:()=>tryMelee(),
+ melee:()=>tryMelee(),pressE:()=>tryInteract(),cell:()=>({hasWire,cellOpen}),unpause:()=>{G.paused=false;$('pause').classList.add('hidden');},
  ammo:()=>player.current?{...player.weapons[player.current]}:null,
+ reloadState:()=>({reloadT:player.reloadT,reloadId:player.reloadId||null,
+  fireT:player.fireT,clickBuf:player.clickBuf||0,current:player.current}),
+ click:()=>{mouseDown=true;player.clickBuf=0.45;},releaseClick:()=>{mouseDown=false;},cam:()=>camera.position.toArray(),
+ startReload:()=>startReload(),
+ guardHp:()=>guards.map(g=>({hp:g.hp,x:g.pos.x,z:g.pos.z})),
+ rayWall:(x,y,z,dx,dy,dz)=>rayWallDist(new THREE.Vector3(x,y,z),
+  new THREE.Vector3(dx,dy,dz).normalize(),90),
+ setPitch:(p)=>{player.pitch=p;player.pitchT=p;},
+ setYaw:(y)=>{player.yaw=y;player.yawT=y;},
+ placeGuard:(i,x,z)=>{const g=guards[i];if(g){g.pos.set(x,0,z);g.state='patrol';g.waitT=999;}},
  setKey:(code,on)=>{keys[code]=!!on;},
  apc:()=>({x:apcPos.x,z:apcPos.z,yaw:apcYaw,speed:apcSpeed,
   rotY:apcObj?apcObj.rotation.y:null,inVehicle:player.inVehicle}),
