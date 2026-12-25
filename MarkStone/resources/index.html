@@ -131,6 +131,69 @@
  #ammo{border-right:3px solid #ffd166}
  #prompt{border:1px solid rgba(255,209,102,.6);box-shadow:0 10px 30px rgba(0,0,0,.55)}
  .screen h1{text-transform:uppercase}
+
+ /* ===== v2.2 UI polish ===== */
+ .menu-panel{text-align:left;padding:18px 34px 14px;max-height:94vh;overflow-y:auto;box-sizing:border-box}
+ .menu-panel h1{font-size:50px}
+ .menu-panel .btn{padding:9px 16px;font-size:17.5px}
+ .menu-panel h1,.menu-panel .tagline,.menu-panel .sub{text-align:left}
+ .menu-panel .btn{margin-left:0;width:min(380px,86vw)}
+ #menu-quality{color:#8fb6d9;font-size:13.5px;margin-top:12px;letter-spacing:.3px}
+ #menu-progress{font-size:15px}
+ .screen .sub{max-width:760px}
+ #missions,#settings,#controls,#pause,#dead,#result{background:radial-gradient(ellipse at 50% 30%,rgba(20,34,54,.92),rgba(4,7,12,.97))}
+ #settings .row,#controls .controls{background:rgba(13,22,38,.85);border:1px solid rgba(140,175,220,.25);
+  border-radius:12px;padding:12px 20px;min-width:min(560px,92vw);justify-content:space-between;box-sizing:border-box}
+ #settings .row{font-weight:600;color:#dbe7f5}
+ .quality-note{color:#8fb6d9;font-size:13.5px;max-width:560px;line-height:1.6;margin:4px 0 14px}
+ .mission .st{display:inline-block;margin-top:4px;background:rgba(255,209,102,.12);
+  border:1px solid rgba(255,209,102,.35);border-radius:20px;padding:2px 10px;font-size:12.5px}
+ .mission.done .st{background:rgba(74,222,128,.12);border-color:rgba(74,222,128,.4);color:#86efac}
+ .mission.locked .st{background:rgba(148,163,184,.1);border-color:rgba(148,163,184,.3);color:#94a3b8}
+ #objective{max-width:330px}
+ #obj-head{color:#ffd166;font-size:11px;font-weight:800;letter-spacing:.8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  text-transform:uppercase;margin-bottom:4px}
+ #obj-text{font-size:17.5px;font-weight:600;color:#f1f6fc}
+ #obj-dist{margin-top:3px;font-weight:700;color:#8fb6d9}
+ #vitals{font-weight:700;letter-spacing:.4px}
+ #hp-num{color:#fca5a5}
+ #ammo{text-align:right;min-width:170px}
+ #ammo-num{font-size:32px;letter-spacing:1px}
+ #ammo small{text-align:right;color:#ffd166;font-weight:700;font-size:13px;
+  letter-spacing:1px;text-transform:uppercase}
+ #weapon-slots{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
+  display:flex;gap:6px}
+ #weapon-slots .slot{background:rgba(8,12,18,.6);border:1px solid rgba(140,175,220,.3);
+  border-radius:8px;padding:5px 10px;font-size:12.5px;color:#c7d6e6;font-weight:600}
+ #weapon-slots .slot b{color:#ffd166}
+ #weapon-slots .slot.active{border-color:#ffd166;background:rgba(255,209,102,.16);color:#fff}
+ #weapon-slots .slot.empty{opacity:.38}
+ #crosshair{font-size:0;width:22px;height:22px}
+ #crosshair::before,#crosshair::after{content:'';position:absolute;background:rgba(255,255,255,.92);
+  box-shadow:0 0 4px #000;left:50%;top:50%}
+ #crosshair::before{width:18px;height:2px;transform:translate(-50%,-50%)}
+ #crosshair::after{width:2px;height:18px;transform:translate(-50%,-50%)}
+ #prompt{bottom:21%;font-size:18px;padding:11px 24px;border-radius:12px}
+ #toast{top:12%;background:rgba(6,20,14,.78);border:1px solid rgba(110,231,183,.5);
+  padding:9px 22px;border-radius:24px;font-size:18px}
+ #compass{top:16px;width:min(340px,44vw);height:30px;border-radius:15px}
+ #compass-strip{top:5px}
+ #alarm{top:56px}
+ #fps{top:104px}
+ .stats{padding:22px 30px;min-width:min(560px,92vw);box-sizing:border-box}
+ .stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+ .stat{background:rgba(255,255,255,.05);border:1px solid rgba(140,175,220,.22);
+  border-radius:10px;padding:10px 6px}
+ .stat span{display:block;font-size:11.5px;color:#8fb6d9;letter-spacing:.8px;
+  text-transform:uppercase;margin-bottom:3px}
+ .stat b{font-size:21px;color:#ffd166}
+ .result-unlock{color:#a7f3d0;font-weight:700;font-size:16.5px}
+ #loading{background:radial-gradient(ellipse at 50% 38%,#132238,#05080e 75%)}
+ #loadtext{letter-spacing:1px}
+ .load-tip{color:#8fb6d9;font-size:14.5px;margin-top:16px;max-width:520px;line-height:1.6}
+ @media (max-width:760px){h1{font-size:40px}.menu-panel{padding:20px}
+  #objective{max-width:62vw}#weapon-slots{display:none}
+  .stat-grid{grid-template-columns:repeat(2,1fr)}#compass{width:52vw}}
 </style>
 </head>
 <body>
@@ -138,6 +201,7 @@
  <div id="loadtext">Preparing the secret base...</div>
  <div id="loadbar-wrap"><div id="loadbar"></div></div>
  <div id="loadpct" style="color:#9fb4c8;margin-top:10px">0%</div>
+ <div class="load-tip">Tip: crouching shrinks guard vision. The suppressed pistol is quiet — the rifle is not.</div>
 </div>
 
 <div id="menu" class="screen hidden">
@@ -151,6 +215,7 @@
  <button class="btn" id="btn-settings">Settings</button>
  <button class="btn" id="btn-controls">How to Play</button>
  <div id="menu-progress"></div>
+ <div id="menu-quality"></div>
  </div>
 </div>
 
@@ -173,9 +238,10 @@
 <div id="settings" class="screen hidden">
  <h1 style="font-size:38px">Settings</h1>
  <div class="row">Quality <select id="set-quality">
-   <option value="0">Low — lightweight models (weak GPUs like K620)</option>
+   <option value="0">Low — fast, weak GPUs (Quadro K620)</option>
    <option value="1">Medium — HD models and textures</option>
-   <option value="2">High — full HD, 4096 shadows</option></select></div>
+   <option value="2">High — full HD, best shadows</option></select></div>
+ <div class="quality-note">Low is tuned for weak GPUs (auto-selected on Quadro K620): lightweight models, no shadows, adaptive resolution. Medium/High load HD models and shadows. Quality changes apply from the next mission.</div>
  <div class="row">Mouse sensitivity <input type="range" id="set-sens" min="0.3" max="2.5" step="0.1" value="1"></div>
  <div class="row">Volume <input type="range" id="set-vol" min="0" max="1" step="0.05" value="0.8"></div>
  <div class="row"><label><input type="checkbox" id="set-fps"> Show FPS counter</label></div>
@@ -225,12 +291,13 @@
 <div id="vignette"></div>
 <div id="hud" class="hidden">
  <div id="compass"><div id="compass-strip"><span style="display:inline-block;width:30px;text-align:center"><b>N</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>E</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>S</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>W</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>N</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>E</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>S</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>W</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>N</b></span></div><div id="compass-obj">◆</div></div>
- <div class="hudbox" id="objective"><b>Objective:</b> <span id="obj-text"></span><div id="obj-dist"></div></div>
+ <div class="hudbox" id="objective"><div id="obj-head">Objective</div><span id="obj-text"></span><div id="obj-dist"></div></div>
  <div class="hudbox hidden" id="alarm">⚠ ALARM! Guards are hunting you</div>
  <div class="hudbox hidden" id="fps"></div>
  <div class="hudbox" id="vitals">Health <span id="hp-num">100</span>
    <div id="hpbar-wrap"><div id="hpbar"></div></div></div>
  <div class="hudbox hidden" id="ammo"><span id="ammo-num">0 / 0</span><small id="weapon-name"></small></div>
+ <div id="weapon-slots"></div>
  <div id="crosshair">+</div>
  <div id="hitmarker">+</div>
  <div id="prompt" class="hidden"></div>
