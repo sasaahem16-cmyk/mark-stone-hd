@@ -64,7 +64,7 @@ let quality=save.settings.quality!==null?save.settings.quality:(isWeakGPU?0:1);
 function setQuality(i){const prev=quality;quality=clamp(i,0,2);const q=QUALITY[quality];
  dynPR=1;renderer.setPixelRatio(Math.min(devicePixelRatio||1,q.pr));
  renderer.shadowMap.enabled=q.shadow;moon.castShadow=q.shadow;
- moon.shadow.mapSize.set(quality===2?2048:1536,quality===2?2048:1536);
+ moon.shadow.mapSize.set(quality===2?2048:1024,quality===2?2048:1024);
  renderer.toneMappingExposure=q.expo;scene.fog.far=q.fogFar;
  scene.traverse(o=>{if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{
   if('envMapIntensity' in m)m.envMapIntensity=q.env;});});
@@ -73,7 +73,8 @@ function setQuality(i){const prev=quality;quality=clamp(i,0,2);const q=QUALITY[q
   for(const k in charTemplates)delete charTemplates[k];guardTpls=[];guardTplQuality=-1;
   if(typeof toast==='function'&&G.mode!=='loading')toast(quality===0?'Low quality: lightweight models':'Quality '+q.name+': HD models and textures from the next mission');}
  scene.traverse(o=>{if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.needsUpdate=true);});
- $('set-quality').value=String(quality);save.settings.quality=quality;persist();resize();}
+ $('set-quality').value=String(quality);save.settings.quality=quality;persist();resize();
+ if(typeof refreshMenu==='function'&&G.mode==='menu')refreshMenu();}
 
 // ---------- audio: files if embedded, synth fallback ----------
 let AC=null,masterGain=null,sfxGain=null,musicGain=null,ambGain=null;const audioBuffers={};
@@ -1525,7 +1526,7 @@ function buildExpansion(def,idx){
 function buildLevel(def,idx){clearLevel();gateOpen=false;
  const th=THEMES[def.theme]||THEMES.base;
  if(scene.background&&scene.background.isColor)scene.background.set(th.fog);scene.fog.color.set(th.fog);
- scene.fog.near=def.theme==='tunnel'?10:30;scene.fog.far=def.theme==='tunnel'?60:125;
+ scene.fog.near=def.theme==='tunnel'?10:26;scene.fog.far=def.theme==='tunnel'?60:QUALITY[quality].fogFar;
  hemi.intensity=th.hemi+1.25;moon.intensity=th.moon+1.35;
  const groundMat=MAT.floor.clone();
  if(!hdOn()){groundMat.map=def.theme==='desert'||def.theme==='island'?null:texAsphalt;
@@ -1642,7 +1643,58 @@ function buildLevel(def,idx){clearLevel();gateOpen=false;
  const moonMesh=new THREE.Mesh(new THREE.SphereGeometry(3.2,16,12),
   new THREE.MeshBasicMaterial({color:0xe8eef7}));
  moonMesh.position.set(-58,52,-80);moonMesh.userData.noCull=true;worldGroup.add(moonMesh);
+ mergeStaticWorld();
 }
+
+// ---------- static geometry merging ----------
+// Hundreds of small boxes/cylinders per level = hundreds of draw calls.
+// Merge static meshes by material + 18 m spatial cell (keeps distance
+// culling useful) into one mesh each. Dynamic/referenced objects excluded.
+function mergeStaticWorld(){
+ const excluded=new Set([gateMesh,...(window.__beacons||[])]);
+ const groups=new Map();const originals=[];
+ worldGroup.updateMatrixWorld(true);
+ worldGroup.traverse(o=>{
+  if(!o.isMesh||excluded.has(o)||o.userData.noCull||o.userData.noMerge)return;
+  if(Array.isArray(o.material)||!o.material||o.material.transparent)return;
+  const g=o.geometry;if(!g||!g.attributes.position||!g.attributes.normal)return;
+  const wp=new THREE.Vector3();o.getWorldPosition(wp);
+  if(Math.abs(wp.x)>70||Math.abs(wp.z)>80)return; // sky/moon/stars dressing
+  const cell=Math.floor(wp.x/18)+':'+Math.floor(wp.z/18);
+  const key=o.material.uuid+'|'+cell+'|'+(o.castShadow?1:0)+(o.receiveShadow?1:0);
+  if(!groups.has(key))groups.set(key,{mat:o.material,cast:o.castShadow,recv:o.receiveShadow,
+   cx:(Math.floor(wp.x/18)+0.5)*18,cz:(Math.floor(wp.z/18)+0.5)*18,items:[]});
+  groups.get(key).items.push(o);originals.push(o);});
+ let mergedMeshes=0,removed=0;
+ for(const grp of groups.values()){
+  if(grp.items.length<3)continue;
+  let vcount=0;const parts=[];
+  for(const o of grp.items){
+   let g=o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone();
+   g.applyMatrix4(o.matrixWorld);
+   parts.push(g);vcount+=g.attributes.position.count;}
+  const pos=new Float32Array(vcount*3),nor=new Float32Array(vcount*3);
+  const hasUV=parts.every(g=>g.attributes.uv);
+  const uv=hasUV?new Float32Array(vcount*2):null;
+  let off=0;
+  for(const g of parts){const n=g.attributes.position.count;
+   pos.set(g.attributes.position.array,off*3);
+   nor.set(g.attributes.normal.array,off*3);
+   if(uv)uv.set(g.attributes.uv.array,off*2);
+   off+=n;g.dispose();}
+  const geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  geo.setAttribute('normal',new THREE.BufferAttribute(nor,3));
+  if(uv)geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+  geo.translate(-grp.cx,0,-grp.cz);geo.computeBoundingSphere();
+  const mesh=new THREE.Mesh(geo,grp.mat);
+  mesh.position.set(grp.cx,0,grp.cz);
+  mesh.castShadow=grp.cast;mesh.receiveShadow=grp.recv;
+  mesh.userData.merged=true;worldGroup.add(mesh);mergedMeshes++;
+  for(const o of grp.items){o.parent&&o.parent.remove(o);removed++;}}
+ window.__mergeStats={mergedMeshes,removed};
+ return window.__mergeStats;}
+
 function openGate(){if(gateOpen)return;gateOpen=true;SFX.gate();
  if(gateCollider)removeCollider(gateCollider);}
 
@@ -1674,7 +1726,8 @@ addEventListener('mouseup',e=>{if(e.button===0)mouseDown=false;if(e.button===2)a
 addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('mousemove',e=>{if(document.pointerLockElement!==renderer.domElement)return;
  if(G.mode!=='play'||G.paused||player.inVehicle)return;const s=0.0021*save.settings.sens;
- player.yaw-=e.movementX*s;player.pitch=clamp(player.pitch-e.movementY*s,-1.35,1.35);
+ if(player.yawT===undefined){player.yawT=player.yaw;player.pitchT=player.pitch;}
+ player.yawT-=e.movementX*s;player.pitchT=clamp(player.pitchT-e.movementY*s,-1.35,1.35);
  player.lookVX=clamp((player.lookVX||0)+e.movementX*0.00004,-0.05,0.05);
  player.lookVY=clamp((player.lookVY||0)+e.movementY*0.00003,-0.04,0.04);});
 function lockPointer(){if(renderer.domElement.requestPointerLock)
@@ -1778,11 +1831,17 @@ async function buildViewmodel(){const my=++vmToken;
  viewmodel.userData.switchT=1;
  camera.add(viewmodel);updateAmmoHUD();}
 function updateAmmoHUD(){const w=player.weapons[player.current];
- $('ammo').classList.toggle('hidden',!w||player.inVehicle);
- if(w){$('ammo-num').textContent=w.mag+' / '+w.ammo;
-  $('weapon-name').textContent=WEAPONS[player.current].name+(player.reloadT>0?' — Reloading...':'');}}
-// ---------- shooting ----------
-const raycaster=new THREE.Raycaster();
+ const box=$('ammo');
+ if(!player.current||!w){box.classList.add('hidden');}
+ else{box.classList.remove('hidden');
+  $('ammo-num').textContent=w.mag+' / '+w.ammo;
+  $('weapon-name').textContent=WEAPONS[player.current].name;}
+ const slots=$('weapon-slots');
+ if(slots){const ids=['pistol','rifle','sniper','shotgun'];
+  slots.innerHTML=ids.map((id,i)=>'<span class="slot'+(player.current===id?' active':'')
+   +(player.weapons[id]?'':' empty')+'"><b>'+(i+1)+'</b> '
+   +WEAPONS[id].name.replace('Suppressed ','').replace('Assault ','')
+   +'</span>').join('');}}
 function shoot(){const id=player.current;if(!id)return;const W=WEAPONS[id],w=player.weapons[id];
  if(player.fireT>0||player.reloadT>0)return;
  if(w.mag<=0){SFX.dry();player.fireT=0.3;startReload();return;}
@@ -1791,6 +1850,7 @@ function shoot(){const id=player.current;if(!id)return;const W=WEAPONS[id],w=pla
  if(muzzleFlash)muzzleFlash.intensity=14;
  player.recoil=Math.min(0.09,(player.recoil||0)+(W.dmg>60?0.075:W.pellets?0.07:0.035));
  player.pitch=clamp(player.pitch+(aiming?0.004:0.009),-1.35,1.35);
+ player.pitchT=clamp((player.pitchT??player.pitch)+(aiming?0.004:0.009),-1.35,1.35);
  if(viewmodel&&viewmodel.userData.flash){viewmodel.userData.flash.material.opacity=0.95;
   viewmodel.userData.flash.rotation.y=Math.random()*6.28;}
  makeNoise(player.pos,W.noise);
@@ -2017,7 +2077,7 @@ function guardSeesPlayer(gd){const d=dist2D(gd.pos,player.pos);
  return lineOfSight(gd.pos,player.pos);}
 function moveGuard(gd,tx,tz,speed,dt){const dx=tx-gd.pos.x,dz=tz-gd.pos.z;
  const d=Math.hypot(dx,dz);if(d<0.35)return true;
- const want=Math.atan2(dx,dz);gd.yaw+=clamp(angleDiff(want,gd.yaw),-dt*6,dt*6);
+ const want=Math.atan2(dx,dz);gd.yaw+=clamp(angleDiff(want,gd.yaw),-dt*4.6,dt*4.6);
  const ox=gd.pos.x,oz=gd.pos.z;
  const align=Math.max(0,Math.cos(angleDiff(want,gd.yaw)));
  moveCircle(gd.pos,Math.sin(gd.yaw)*speed*align,Math.cos(gd.yaw)*speed*align,dt,0.42);
@@ -2042,7 +2102,10 @@ function updateGuard(gd,dt){const ch=gd.char;gd.moveSpeed=0;
    ch.obj.position.y=Math.max(-0.55,ch.obj.position.y-dt*0.5);}
   return;}
  if(gd.flashT>0)gd.flashT-=dt;
- const sees=G.mode==='play'&&!player.dead&&guardSeesPlayer(gd);
+ gd._seeT=(gd._seeT||0)-dt;
+ if(gd._seeT<=0){gd._seeT=0.12+((gd._phase=(gd._phase||Math.random()*0.12))%0.05);
+  gd._sees=G.mode==='play'&&!player.dead&&guardSeesPlayer(gd);}
+ const sees=!!gd._sees;
  if(sees){gd.seeT+=dt;gd.lostT=0;gd.target.copy(player.pos);
   if(gd.seeT>0.45&&gd.state!=='combat'){gd.state='combat';raiseAlarm();}}
  else{gd.seeT=Math.max(0,gd.seeT-dt*0.7);
@@ -2075,8 +2138,8 @@ function updateGuard(gd,dt){const ch=gd.char;gd.moveSpeed=0;
    else spawnPuff(player.pos.clone().add(new THREE.Vector3((Math.random()-0.5)*2,1+Math.random(),(Math.random()-0.5)*2)),0xcfc8b8);
    if(gd.burst<=0)gd.shootT=1.1+Math.random()*0.9;}}}
  const ms=gd.moveSpeed||0;
- ch.play(moving&&ms>0.3?(running?gd.names.run:gd.names.walk):gd.names.hold,true,
-  running?clamp(ms/3.3,0.7,1.25):clamp(ms/1.45,0.65,1.3));
+ ch.play(moving&&ms>0.25?(running?gd.names.run:gd.names.walk):gd.names.hold,true,
+  clamp(ms/(running?3.3:1.5),0.55,1.3));
  if(gd.flinchT>0){gd.flinchT-=dt;ch.obj.rotation.z=Math.sin(gd.flinchT*20)*0.12*gd.flinchT*2.6;}
  else ch.obj.rotation.z=0;
  ch.obj.position.copy(gd.pos);
@@ -2157,7 +2220,10 @@ function beginPlay(){G.mode='play';G.startedAt=performance.now();
   toast('You are inside the cell — find a metal wire in the bed on your left (E)',5200);}
  setObjectiveUI();lockPointer();}
 function setObjectiveUI(){const o=currentObj();if(!o)return;objState.killBase=G.kills;G.defendT=0;
- $('obj-text').textContent=o.text;clearMarkers();
+ $('obj-text').textContent=o.text;
+ const oh=$('obj-head');if(oh)oh.textContent='Mission '+(G.mission+1)+' — '+MISSIONS[G.mission]
+  +'  ·  Objective '+(G.objIdx+1)+' / '+currentDef().obj.length;
+ clearMarkers();
  const at=atCoord(o);
  if(at)addMarker(at[0],at[1]);
  if(o.type==='collect'||o.type==='destroy')
@@ -2494,13 +2560,16 @@ function showResult(){G.mode='result';
  $('btn-result-next').textContent='Next Mission — '+(G.mission+2)+': '+MISSIONS[G.mission+1];
  $('result-title').innerHTML='Mission <span class="gold">'+(G.mission+1)+'</span>';
  $('result-sub').textContent=MISSIONS[G.mission]+' — '+MISSION_DESC[G.mission];
- $('result-stats').innerHTML=
-  'Time: <b>'+mins+':'+String(secs).padStart(2,'0')+'</b><br>'+
-  'Alarms: <b>'+G.alarms+'</b> &nbsp;|&nbsp; Silent takedowns: <b>'+G.silentKills+'</b><br>'+
-  'Enemies defeated: <b>'+G.kills+'</b> &nbsp;|&nbsp; Accuracy: <b>'+acc+'%</b> &nbsp;|&nbsp; Intel: <b>'+(G.intel||0)+'/3</b><br>'+
-  'Score: <b>'+score+'</b> &nbsp;|&nbsp; Grade: <b>'+grade+'</b><br>'+
-  (G.mission<19?'Unlocked Mission '+(G.mission+2)+': '+MISSIONS[G.mission+1]
-   :'You completed the full game — Mark Stone is free at dawn.');
+ const cell=(label,val)=>'<div class="stat"><span>'+label+'</span><b>'+val+'</b></div>';
+ $('result-stats').innerHTML='<div class="stat-grid">'
+  +cell('Time',mins+':'+String(secs).padStart(2,'0'))
+  +cell('Score',score)+cell('Grade',grade)
+  +cell('Alarms',G.alarms)+cell('Silent takedowns',G.silentKills)
+  +cell('Enemies defeated',G.kills)+cell('Accuracy',acc+'%')
+  +cell('Intel files',(G.intel||0)+' / 3')+'</div>'
+  +'<div class="result-unlock">'+(G.mission<19
+   ?'Unlocked Mission '+(G.mission+2)+': '+MISSIONS[G.mission+1]
+   :'You completed the full game — Mark Stone is free at dawn.')+'</div>';
  $('hud').classList.add('hidden');$('result').classList.remove('hidden');}
 
 // ---------- cutscenes ----------
@@ -2640,6 +2709,13 @@ function exitVehicle(){player.inVehicle=false;apcSpeed=0;stopEngineLoop();player
 // ---------- player update ----------
 function updatePlayer(dt){if(player.dead)return;
  if(player.inVehicle){updateVehicle(dt);return;}
+ // smooth first-person look (no jitter, no laggy float): fast critically-damped follow
+ if(player.yawT===undefined){player.yawT=player.yaw;player.pitchT=player.pitch;}
+ if(Math.abs(player.yawT-player.yaw)>0.7||Math.abs(player.pitchT-player.pitch)>0.7){
+  player.yaw=player.yawT;player.pitch=player.pitchT;}
+ else{const lk=1-Math.exp(-dt*30);
+  player.yaw+=(player.yawT-player.yaw)*lk;
+  player.pitch+=(player.pitchT-player.pitch)*lk;}
  const crouch=keys.ControlLeft||keys.KeyC,prone=keys.KeyZ;
  player.stance=prone?'prone':crouch?'crouch':'stand';
  const targetEye=prone?0.55:crouch?1.08:1.66;
@@ -2656,8 +2732,9 @@ function updatePlayer(dt){if(player.dead)return;
  let vx=fx*(-iz)+rx*ix,vz=fz*(-iz)+rz*ix;
  const vl=Math.hypot(vx,vz);
  if(vl>0){vx/=vl;vz/=vl;
-  player.vel.x=lerp(player.vel.x,vx*speed,Math.min(1,dt*10));
-  player.vel.z=lerp(player.vel.z,vz*speed,Math.min(1,dt*10));
+  const acc=player.onGround?11:3.5;
+  player.vel.x=lerp(player.vel.x,vx*speed,Math.min(1,dt*acc));
+  player.vel.z=lerp(player.vel.z,vz*speed,Math.min(1,dt*acc));
   player.stepAcc+=speed*dt;
   const stepLen=run?3.4:2.5;
   if(player.stepAcc>stepLen){player.stepAcc=0;SFX.step(run);
@@ -2666,7 +2743,7 @@ function updatePlayer(dt){if(player.dead)return;
   player.vel.z=lerp(player.vel.z,0,Math.min(1,dt*12));}
  moveCircle(player.pos,player.vel.x,player.vel.z,dt,0.42,player.pos.y);
  if(!player.onGround||player.pos.y>0){player.vy-=14.5*dt;player.pos.y+=player.vy*dt;
-  if(player.pos.y<=0){player.pos.y=0;player.vy=0;player.onGround=true;SFX.step(false);}}
+  if(player.pos.y<=0){player.pos.y=0;player.landDip=Math.min(1,Math.abs(player.vy)/7);player.vy=0;player.onGround=true;SFX.step(false);}}
  player.pos.x=clamp(player.pos.x,-BOUND.x-6,BOUND.x+6);
  player.pos.z=clamp(player.pos.z,BOUND.zMin-2,BOUND.zMax+14);
  collideCircle(player.pos,0.42,player.pos.y);
@@ -2676,12 +2753,19 @@ function updatePlayer(dt){if(player.dead)return;
  collideCircle(player.pos,0.42,player.pos.y);
  // head bob + camera
  const bobT=performance.now()*0.011;
- const bob=vl>0&&player.onGround?Math.sin(bobT*(run?1.35:1))*(run?0.045:0.028):0;
- camera.position.set(player.pos.x,player.pos.y+player.eye+bob,player.pos.z);
+ const groundSpeed=Math.hypot(player.vel.x,player.vel.z);
+ player.bobPhase=(player.bobPhase||0)+(player.onGround?groundSpeed*dt*1.9:0);
+ player.landDip=Math.max(0,(player.landDip||0)-dt*0.55);
+ const bob=groundSpeed>0.4&&player.onGround
+  ?Math.sin(player.bobPhase)*(run?0.04:0.024)*(player.stance==='stand'?1:0.55):0;
+ camera.position.set(player.pos.x,
+  player.pos.y+player.eye+bob-Math.sin(Math.min(1,player.landDip)*Math.PI)*0.09,
+  player.pos.z);
  camera.rotation.order='YXZ';camera.rotation.y=player.yaw;camera.rotation.x=player.pitch;
  camera.rotation.z=lerp(camera.rotation.z,-ix*0.012,Math.min(1,dt*8));
- camera.fov=lerp(camera.fov,aiming?(player.current==='sniper'?22:52):run&&vl>0?76:72,Math.min(1,dt*8));
- camera.updateProjectionMatrix();
+ const targetFov=aiming?(player.current==='sniper'?20:50):run&&vl>0?78:74;
+ camera.fov=lerp(camera.fov,targetFov,Math.min(1,dt*8));
+ if(Math.abs(camera.fov-(camera._lastFov||0))>0.05){camera._lastFov=camera.fov;camera.updateProjectionMatrix();}
  player.recoil=Math.max(0,(player.recoil||0)-dt*0.55);
  player.lookVX=lerp(player.lookVX||0,0,Math.min(1,dt*7));
  player.lookVY=lerp(player.lookVY||0,0,Math.min(1,dt*7));
@@ -2692,12 +2776,12 @@ function updatePlayer(dt){if(player.dead)return;
   const reloadDip=player.reloadT>0?Math.sin(clamp(1-player.reloadT/(WEAPONS[player.current]?.reload||1),0,1)*Math.PI):0;
   viewmodel.userData.switchT=Math.max(0,(viewmodel.userData.switchT||0)-dt*3.2);
   const switchDip=Math.sin((viewmodel.userData.switchT||0)*Math.PI)*0.16;
-  const aimX=lerp(viewmodel.position.x,aiming?0:0.17,Math.min(1,dt*11));
+  const aimX=lerp(viewmodel.position.x,aiming?0:0.155,Math.min(1,dt*11));
   const punch=player.meleeT>0?Math.sin(clamp(1-player.meleeT/0.55,0,1)*Math.PI):0;
   const breathe=aiming?0:Math.sin(performance.now()*0.0016)*0.0035;
   viewmodel.position.set(aimX+swayX-punch*0.1,
-   -0.155-swayY-reloadDip*0.09-switchDip+punch*0.06+breathe-(run&&vl>0&&!aiming?0.045:0),
-   -0.58+(player.recoil||0)+reloadDip*0.05-punch*0.34);
+   -0.168-swayY-reloadDip*0.09-switchDip+punch*0.06+breathe-(run&&vl>0&&!aiming?0.045:0),
+   -0.62+(player.recoil||0)+reloadDip*0.05-punch*0.34);
   viewmodel.rotation.x=(player.recoil||0)*1.6-reloadDip*0.85-punch*0.5+(run&&vl>0&&!aiming?0.3:0);
   viewmodel.rotation.z=reloadDip*0.35+swayX*0.6;
   if(viewmodel.userData.flash)viewmodel.userData.flash.material.opacity=
@@ -2715,7 +2799,8 @@ function updatePlayer(dt){if(player.dead)return;
  // interact hold
  const near=nearestInteract();
  const prompt=$('prompt');
- if(near&&!player.inVehicle||near&&near.apcExit){prompt.textContent=near.label;
+ if(near&&!player.inVehicle||near&&near.apcExit){
+  if(prompt.textContent!==near.label)prompt.textContent=near.label;
   prompt.classList.remove('hidden');}else prompt.classList.add('hidden');
  if(activeInteract){if(!keys.KeyE||near!==activeInteract){activeInteract=null;interactHold=0;}
   else{interactHold+=dt;
@@ -2768,9 +2853,10 @@ function updateVehicle(dt){const fwd=((keys.KeyW||keys.ArrowUp)?1:0)-((keys.KeyS
  const camTarget=new THREE.Vector3(apcPos.x-Math.sin(apcYaw)*camDist,4.2+Math.abs(apcSpeed)*0.05,apcPos.z-Math.cos(apcYaw)*camDist);
  camera.position.lerp(camTarget,Math.min(1,dt*4.2));
  camera.fov=lerp(camera.fov,72+Math.abs(apcSpeed)*0.85,Math.min(1,dt*3));
- camera.updateProjectionMatrix();
+ if(Math.abs(camera.fov-(camera._lastFov||0))>0.05){camera._lastFov=camera.fov;camera.updateProjectionMatrix();}
  camera.lookAt(apcPos.x+Math.sin(apcYaw)*3,1.5,apcPos.z+Math.cos(apcYaw)*3);
- $('prompt').textContent='APC  '+Math.abs(Math.round(apcSpeed*3.6))+' km/h  —  W/S drive · A/D steer · Space brake · E exit';
+ const apcTxt='APC  '+Math.abs(Math.round(apcSpeed*3.6))+' km/h  —  W/S drive · A/D steer · Space brake · E exit';
+ if($('prompt').textContent!==apcTxt)$('prompt').textContent=apcTxt;
  $('prompt').classList.remove('hidden');
  if(Math.abs(apcSpeed)>2&&Math.random()<dt*2)makeNoise(apcPos,20);
  // ram gate
@@ -2782,11 +2868,14 @@ function updateVehicle(dt){const fwd=((keys.KeyW||keys.ArrowUp)?1:0)-((keys.KeyS
 function updateObjectives(dt){const o=currentObj();if(!o||G.mode!=='play')return;
  G.time+=dt;
  const at=atCoord(o);
- if(at)$('obj-dist').textContent='Distance: '+Math.round(dist2D(player.pos,{x:at[0],z:at[1]}))+' m';
- else $('obj-dist').textContent='';
+ G._hudT=(G._hudT||0)-dt;
+ if(G._hudT<=0){G._hudT=0.25;
+  const distTxt=at?'Distance: '+Math.round(dist2D(player.pos,{x:at[0],z:at[1]}))+' m':'';
+  if($('obj-dist').textContent!==distTxt)$('obj-dist').textContent=distTxt;}
  if(o.type==='reach'&&at&&dist2D(player.pos,{x:at[0],z:at[1]})<3.2)completeObjective();
  if(o.type==='defend'){if(G.defendT===0)G.defendT=o.sec||30;
-  G.defendT-=dt;$('obj-text').textContent=o.text+' ('+Math.ceil(G.defendT)+'s)';
+  G.defendT-=dt;const dtTxt=o.text+' ('+Math.ceil(G.defendT)+'s)';
+  if($('obj-text').textContent!==dtTxt)$('obj-text').textContent=dtTxt;
   if(G.defendT<=0){G.defendT=0;completeObjective();}}
  if(o.type==='eliminate'||o.type==='boss')checkObjectiveProgress();
  // cameras detection
@@ -2831,6 +2920,9 @@ function refreshMenu(){const doneN=Object.keys(save.done).length;
   $('menu').style.backgroundImage='url('+UI_DATA['menu-bg']+')';
  $('btn-continue').textContent=doneN===0?'Start — Mission 1: '+MISSIONS[0]:
   'Continue — Mission '+Math.min(save.unlocked,20)+': '+MISSIONS[Math.min(save.unlocked,20)-1];
+ const qb=$('menu-quality');if(qb)qb.textContent='Quality: '+QUALITY[quality].name
+  +(isWeakGPU&&quality===0?' (auto — weak GPU detected)':'')
+  +'  ·  WASD move · Mouse look · E interact';
  $('menu-progress').innerHTML='Your progress: <b style="color:#ffd166">'+doneN+' / 20</b> missions completed'+
   '<div class="bar"><div class="fill" style="width:'+(doneN*5)+'%"></div></div>';}
 function newGame(){save.unlocked=1;save.done={};persist();buildMissionList();refreshMenu();}
@@ -2909,12 +3001,17 @@ function tick(){requestAnimationFrame(tick);
   if(gateOpen&&gateMesh&&gateMesh.position.y<4.6)gateMesh.position.y+=dt*2.2;
  }
  // distance culling: hide far level pieces to cut draw calls / lag
- if((window.__cullTick=(window.__cullTick||0)+1)%10===0){
+ if((window.__cullTick=(window.__cullTick||0)+1)%6===0){
   const lim=quality===0?36:quality===1?60:120;
   for(const ch of worldGroup.children){
    if(!ch.position||ch.userData.noCull)continue;
    const d=Math.hypot(ch.position.x-player.pos.x,ch.position.z-player.pos.z);
    ch.visible=d<lim;}
+  for(const gd of guards){const gdDist=Math.hypot(gd.pos.x-player.pos.x,gd.pos.z-player.pos.z);
+   gd.char.obj.visible=gdDist<(quality===0?52:quality===1?75:130);}
+  for(const l of levelLights){if(l.userData.baseI===undefined)l.userData.baseI=l.intensity;
+   const ld=Math.hypot(l.position.x-player.pos.x,l.position.z-player.pos.z);
+   l.intensity=ld<(quality===0?30:48)?l.userData.baseI:0;}
   for(const d of dynamicProps)if(d.prop&&d.obj.position){
    const dist=Math.hypot(d.obj.position.x-player.pos.x,d.obj.position.z-player.pos.z);
    d.obj.visible=dist<lim;}}
@@ -2922,6 +3019,8 @@ function tick(){requestAnimationFrame(tick);
  if(window.__beacons){const on=G.alarm&&(performance.now()%900)<460;
   for(const b of window.__beacons){if(b.isPointLight)b.intensity=on?22:0;
    else if(b.material)b.material.emissiveIntensity=on?3.4:0.25;}}
+ if(G.mode==='play'||G.mode==='cutscene'){
+  if((window.__compassTick=(window.__compassTick||0)+1)%3===0)updateCompass();}
  renderer.render(scene,camera);
  fpsAcc+=rawDt;fpsN++;fpsT+=rawDt;
  if(fpsT>0.5){const fps=Math.round(fpsN/fpsAcc);const frameMs=fpsAcc/fpsN*1000;
@@ -2933,7 +3032,6 @@ function tick(){requestAnimationFrame(tick);
   else if(frameMs<13&&dynPR<1){dynPR=Math.min(1,dynPR+0.08);
    renderer.setPixelRatio(Math.min(devicePixelRatio||1,q.pr)*dynPR);resize();}
   fpsAcc=0;fpsN=0;fpsT=0;
-  updateCompass();
   $('fps').textContent=fps+' FPS ('+frameMs.toFixed(1)+' ms) | draw '+renderer.info.render.calls+
    ' | tri '+(renderer.info.render.triangles/1000).toFixed(0)+'k';}}
 // ---------- init ----------
@@ -2959,6 +3057,7 @@ window.__game={ready:false,
   hp:player.hp,pos:player.pos.toArray(),weapon:player.current,alarm:G.alarm,
   guardsAlive:guards.filter(g=>g.hp>0).length,kills:G.kills,unlocked:save.unlocked,
   drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,
+  merge:window.__mergeStats||null,lights:levelLights.length,
   quality:QUALITY[quality].name,inVehicle:player.inVehicle,paused:G.paused,
   musicState,frameMs:window.__frameMs||0,audioReady:!!AC,
   hdSfxLoaded:HD_SFX.filter(n=>audioBuffers[n]).length}),
