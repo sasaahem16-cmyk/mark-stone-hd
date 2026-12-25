@@ -112,6 +112,24 @@
  #alarm{animation:alarmPulse .8s ease-in-out infinite alternate}
  @keyframes alarmPulse{from{box-shadow:0 0 0 rgba(255,60,60,0)}to{box-shadow:0 0 24px rgba(255,60,60,.75)}}
  #crosshair{transition:transform .08s}
+ #vignette{position:fixed;inset:0;z-index:8;pointer-events:none;
+  background:radial-gradient(ellipse at center,transparent 52%,rgba(2,6,12,.5) 100%),
+  linear-gradient(180deg,rgba(70,110,160,.05),transparent 30%,transparent 75%,rgba(0,0,0,.18))}
+ #compass{position:absolute;top:64px;left:50%;transform:translateX(-50%);width:340px;height:26px;
+  overflow:hidden;background:rgba(8,12,18,.55);border:1px solid rgba(255,209,102,.35);
+  border-radius:8px;backdrop-filter:blur(3px)}
+ #compass-strip{position:absolute;top:2px;left:50%;white-space:nowrap;font-size:14px;
+  font-weight:bold;color:#dbe7f5;text-shadow:0 1px 3px #000}
+ #compass-strip b{color:#ffd166}
+ #compass-obj{position:absolute;top:1px;color:#ffd166;font-size:15px;transform:translateX(-50%);
+  text-shadow:0 0 6px #000}
+ #compass::after{content:'';position:absolute;left:50%;top:0;width:2px;height:100%;
+  background:rgba(255,209,102,.8)}
+ .hudbox{border:1px solid rgba(140,175,220,.28);backdrop-filter:blur(4px);
+  box-shadow:0 8px 24px rgba(0,0,0,.45)}
+ #objective{border-left:3px solid #ffd166}
+ #ammo{border-right:3px solid #ffd166}
+ #prompt{border:1px solid rgba(255,209,102,.6);box-shadow:0 10px 30px rgba(0,0,0,.55)}
  .screen h1{text-transform:uppercase}
 </style>
 </head>
@@ -169,8 +187,8 @@
  <div class="controls">
   <b>W A S D</b> Move &nbsp;|&nbsp; <b>Mouse</b> Look &nbsp;|&nbsp; <b>Shift</b> Sprint (loud)<br>
   <b>Ctrl / C</b> Crouch &nbsp;|&nbsp; <b>Z</b> Prone &nbsp;|&nbsp; <b>Space</b> Jump<br>
-  <b>E</b> Interact / Open / Pick up &nbsp;|&nbsp; <b>F</b> Silent takedown from behind<br>
-  <b>Left mouse</b> Fire &nbsp;|&nbsp; <b>Right mouse</b> Aim &nbsp;|&nbsp; <b>R</b> Reload<br>
+  <b>E</b> Interact (prompt names the item; some actions: hold E) &nbsp;|&nbsp; <b>F</b> Punch / takedown from behind<br>
+  <b>Left mouse</b> Fire (punch when unarmed) &nbsp;|&nbsp; <b>Right mouse</b> Aim &nbsp;|&nbsp; <b>R</b> Reload<br>
   <b>1 / 2 / 3 / 4</b> Switch weapon (pistol / rifle / sniper / shotgun) &nbsp;|&nbsp; <b>Esc</b> Pause<br>
   In the APC: <b>W/S</b> Drive, <b>A/D</b> Steer, <b>Space</b> Brake, <b>E</b> Exit
  </div>
@@ -204,7 +222,9 @@
 <div id="letterbox-bot" class="hidden"></div>
 <div id="skip" class="hidden">Press <b>Enter</b> to skip scene</div>
 
+<div id="vignette"></div>
 <div id="hud" class="hidden">
+ <div id="compass"><div id="compass-strip"><span style="display:inline-block;width:30px;text-align:center"><b>N</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>E</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>S</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>W</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>N</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>E</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SE</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>S</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">SW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>W</b></span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">NW</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center">·</span><span style="display:inline-block;width:30px;text-align:center"><b>N</b></span></div><div id="compass-obj">◆</div></div>
  <div class="hudbox" id="objective"><b>Objective:</b> <span id="obj-text"></span><div id="obj-dist"></div></div>
  <div class="hudbox hidden" id="alarm">⚠ ALARM! Guards are hunting you</div>
  <div class="hudbox hidden" id="fps"></div>
